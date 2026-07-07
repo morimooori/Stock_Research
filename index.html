@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>銘柄リサーチ統合ツール</title>
+<style>
+body{font-family:Arial,sans-serif;margin:0;background:#f5f5f5}
+.container{display:grid;grid-template-columns:250px 1fr;gap:16px;padding:16px}
+.panel{background:#fff;border-radius:8px;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
+h3{margin-top:0}
+input[type=text]{width:220px;padding:8px}
+button{padding:8px 12px;margin:4px;cursor:pointer}
+.watch-item{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+.watch-item button{padding:0px 6px;font-size:12px;line-height:1}
+.link-row{margin:10px 0}
+.link-row a{font-weight:bold;text-decoration:none}
+.topbar{background:#fff;padding:16px;box-shadow:0 1px 4px rgba(0,0,0,.1)}
+#suggestions{background:#fff;border:1px solid #ccc;max-width:220px;font-size:12px;margin-top:4px}
+.suggest-item{padding:4px;cursor:pointer}
+.suggest-item:hover{background:#eef}
+</style>
+</head>
+<body>
+
+<div class="topbar">
+<input id="codeInput" type="text" placeholder="銘柄コード / 銘柄名"
+       onkeydown="if(event.key==='Enter'){ loadCode(); }">
+<button onclick="loadCode()">検索</button>
+<button onclick="addWatch()">監視銘柄に追加</button>
+<div id="suggestions"></div>
+</div>
+
+<div class="container">
+<div class="panel">
+<h3>監視銘柄</h3>
+<div id="watchlist"></div>
+</div>
+
+<div class="panel">
+  <h3 id="title"></h3>
+  <div id="links"></div>
+  <hr>
+  <div id="checkboxes"></div>
+  <button onclick="openSelected()">選択サイトを開く</button>
+</div>
+</div>
+
+<script>
+const sites={
+  "IR BANK":{url:c=>`https://irbank.net/${c}`, top:"https://irbank.net/", desc:"財務・大量保有"},
+  "EDINET DB":{url:c=>`https://edinetdb.jp/companies?q=${c}`, top:"https://edinetdb.jp/", desc:"企業分析"},
+  "株探":{url:c=>`https://kabutan.jp/stock/?code=${c}`, top:"https://kabutan.jp/", desc:"ニュース・チャート"},
+  "Yahoo!ファイナンス":{url:c=>`https://finance.yahoo.co.jp/quote/${c}.T`, top:"https://finance.yahoo.co.jp/", desc:"株価・掲示板"},
+  "X検索":{url:c=>`https://x.com/search?q=${c}`, top:"https://x.com/explore", desc:"SNS検索"}
+};
+
+let currentCode="";
+let stockDict={};
+
+async function loadStockCSV(){
+  const res=await fetch("data_j.csv");
+  const text=(await res.text()).replace(/^\uFEFF/,"");
+  const lines=text.split("\n");
+  lines.slice(1).forEach(line=>{
+    if(!line.trim())return;
+    const cols=line.split(",");
+    const code=cols[0]?.trim();
+    const name=cols[1]?.trim();
+    if(code && name){
+      stockDict[code]=name;
+    }
+  });
+}
+
+function getCodeFromName(name){
+  const entry=Object.entries(stockDict).find(([code,nm])=>nm===name);
+  return entry?entry[0]:null;
+}
+
+function loadCode(code=null){
+  let c=code || document.getElementById("codeInput").value.trim();
+  if(c && !/^\d+$/.test(c)){
+    const converted=getCodeFromName(c);
+    if(converted){
+      c=converted;
+      document.getElementById("codeInput").value=c;
+    }
+  }
+  currentCode=c;
+  const name=stockDict[c]||"";
+  document.getElementById("title").textContent=
+    c ? `銘柄コード: ${c}${name ? " / "+name : ""}` : "情報サイト";
+
+  const linksDiv=document.getElementById("links");
+  const checksDiv=document.getElementById("checkboxes");
+
+  linksDiv.innerHTML="";
+  checksDiv.innerHTML="";
+
+  const savedChecks=JSON.parse(localStorage.getItem("selectedSites")||"{}");
+
+  Object.entries(sites).forEach(([nameSite,fn])=>{
+    const url=c ? fn.url(c) : fn.top;
+    const row=document.createElement("div");
+    row.className="link-row";
+    row.innerHTML=
+      `<label><input type="checkbox" class="siteCheck" data-name="${nameSite}" ${savedChecks[nameSite]?"checked":""}></label>
+       <a href="${url}" target="_blank">${nameSite}</a>
+       <span style="font-size:11px;color:#666;">${fn.desc}</span>`;
+    linksDiv.appendChild(row);
+  });
+
+  document.querySelectorAll(".siteCheck").forEach(cb=>{
+    cb.addEventListener("change",saveCheckState);
+  });
+}
+
+function saveCheckState(){
+  const obj={};
+  document.querySelectorAll(".siteCheck").forEach(cb=>{
+    obj[cb.dataset.name]=cb.checked;
+  });
+  localStorage.setItem("selectedSites",JSON.stringify(obj));
+}
+
+function openSelected(){
+  document.querySelectorAll(".siteCheck:checked").forEach(cb=>{
+    const fn=sites[cb.dataset.name];
+    const url=currentCode ? fn.url(currentCode) : fn.top;
+    window.open(url,"_blank");
+  });
+}
+
+function addWatch(){
+  const code=document.getElementById("codeInput").value.trim();
+  if(!code)return;
+  let list=JSON.parse(localStorage.getItem("watchlist")||"[]");
+  if(!list.includes(code)){
+    list.push(code);
+    localStorage.setItem("watchlist",JSON.stringify(list));
+  }
+  renderWatchlist();
+}
+
+function deleteWatch(code){
+  let list=JSON.parse(localStorage.getItem("watchlist")||"[]");
+  list=list.filter(x=>x!==code);
+  localStorage.setItem("watchlist",JSON.stringify(list));
+  renderWatchlist();
+}
+
+function renderWatchlist(){
+  const div=document.getElementById("watchlist");
+  const list=JSON.parse(localStorage.getItem("watchlist")||"[]");
+  div.innerHTML="";
+  list.forEach(code=>{
+    const name=stockDict[code]||"";
+    const row=document.createElement("div");
+    row.className="watch-item";
+    row.innerHTML=
+      `<span style="cursor:pointer;color:blue">${code}${name ? " / "+name : ""}</span>
+       <button>✖</button>`;
+    row.querySelector("span").onclick=()=>{
+      document.getElementById("codeInput").value=code;
+      loadCode(code);
+    };
+    row.querySelector("button").onclick=()=>deleteWatch(code);
+    div.appendChild(row);
+  });
+}
+
+function showSuggestions(){
+  const input=document.getElementById("codeInput").value.trim();
+  const box=document.getElementById("suggestions");
+  if(!input){
+    box.innerHTML="";
+    return;
+  }
+  const results=Object.entries(stockDict)
+    .filter(([code,name])=>code.includes(input)||name.includes(input))
+    .slice(0,10);
+  box.innerHTML=results.map(([code,name])=>
+    `<div class="suggest-item" data-code="${code}">${name} (${code})</div>`
+  ).join("");
+  document.querySelectorAll(".suggest-item").forEach(item=>{
+    item.onclick=()=>{
+      const code=item.dataset.code;
+      document.getElementById("codeInput").value=code;
+      box.innerHTML="";
+      loadCode(code);
+    };
+  });
+}
+
+document.getElementById("codeInput").addEventListener("input",showSuggestions);
+
+(async()=>{
+  try {
+    await loadStockCSV();
+  } catch (e) {
+    console.warn("CSVの読み込みに失敗しました（ローカル環境による制限の可能性があります）。", e);
+  }
+  renderWatchlist();
+  loadCode("");
+})();
+</script>
+
+</body>
+</html>
